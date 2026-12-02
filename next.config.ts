@@ -3,6 +3,14 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  experimental: {
+    serverActions: {
+      // Default is 1mb, which rejected event images before the action ran.
+      // Images are shrunk client-side (lib/event-image.ts) to <=3.5mb; Vercel's
+      // own request cap is 4.5mb, so going higher here buys nothing.
+      bodySizeLimit: "4mb",
+    },
+  },
   images: {
     remotePatterns: [
       {

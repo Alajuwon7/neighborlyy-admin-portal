@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
 
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Raw pick limit. Large photos are shrunk before upload (lib/event-image.ts).
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 // Image picker for the event create/edit forms. Renders a native file input
 // named "image" (so it rides along in the form's FormData) plus a preview and
@@ -28,7 +29,7 @@ export function EventImageField({ existingUrl }: { existingUrl?: string | null }
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      toast.error("Image must be 5MB or smaller.");
+      toast.error("Image must be 20MB or smaller.");
       e.target.value = "";
       return;
     }
