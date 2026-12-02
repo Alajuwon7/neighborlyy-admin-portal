@@ -17,6 +17,7 @@ import { createEvent } from "@/app/(dashboard)/dashboard/communities/[id]/events
 import { EventImageField } from "@/components/community/EventImageField";
 import { HostedByField } from "@/components/community/HostedByField";
 import { localInputsToIso } from "@/lib/event-time";
+import { prepareEventImage } from "@/lib/event-image";
 import { toast } from "sonner";
 
 export function EventFormDialog({
@@ -60,6 +61,12 @@ export function EventFormDialog({
         });
         const existing = ((formData.get("description") as string) || "").trim();
         formData.set("description", `${existing}\n\nEnds at: ${endFormatted}`);
+      }
+
+      const imageError = await prepareEventImage(formData);
+      if (imageError) {
+        toast.error(imageError);
+        return;
       }
 
       const result = await createEvent(formData, communityCode, communityId);

@@ -17,6 +17,7 @@ import { EventImageField } from "@/components/community/EventImageField";
 import { HostedByField } from "@/components/community/HostedByField";
 import type { EventHost } from "@/lib/event-host";
 import { localInputsToIso, toLocalDateInput, toLocalTimeInput } from "@/lib/event-time";
+import { prepareEventImage } from "@/lib/event-image";
 import { toast } from "sonner";
 
 interface EventCardActionsProps {
@@ -70,6 +71,12 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
       }
       formData.set("event_date", startIso);
       formData.delete("event_time_start");
+
+      const imageError = await prepareEventImage(formData);
+      if (imageError) {
+        toast.error(imageError);
+        return;
+      }
 
       const result = await updateEvent(event.id, formData, communityId);
       if (result.error) {

@@ -238,6 +238,26 @@
     @apply font-sans;
   }
 
+  /* iOS Safari renders date/time inputs as native controls that ignore
+     width:100% and keep an intrinsic min-width, so in a narrow dialog they
+     overflow the right edge and grow taller than text inputs. Strip the
+     native appearance so they size like every other Input. */
+  input[type="date"],
+  input[type="time"],
+  input[type="datetime-local"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+    max-width: 100%;
+    display: block;
+  }
+  input[type="date"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value,
+  input[type="datetime-local"]::-webkit-date-and-time-value {
+    text-align: left;
+    min-height: 1.5em;
+  }
+
   /* Scrollbar styling */
   ::-webkit-scrollbar {
     width: 8px;
