@@ -12,12 +12,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { updateEvent, deleteEvent } from "@/app/(dashboard)/dashboard/communities/[id]/events/actions";
+import {
+  updateEvent,
+  deleteEvent,
+} from "@/app/(dashboard)/dashboard/communities/[id]/events/actions";
 import { EventImageField } from "@/components/community/EventImageField";
 import { HostedByField } from "@/components/community/HostedByField";
 import type { EventHost } from "@/lib/event-host";
-import { localInputsToIso, toLocalDateInput, toLocalTimeInput } from "@/lib/event-time";
+import {
+  localInputsToIso,
+  toLocalDateInput,
+  toLocalTimeInput,
+} from "@/lib/event-time";
 import { prepareEventImage } from "@/lib/event-image";
+import { describeThrownSubmitError } from "@/lib/event-errors";
+import { toastEventFailure } from "@/lib/event-toast";
 import { toast } from "sonner";
 
 interface EventCardActionsProps {
@@ -35,67 +44,108 @@ interface EventCardActionsProps {
   host?: EventHost;
 }
 
-export function EventCardActions({ event, communityId, host }: EventCardActionsProps) {
+export function EventCardActions({
+  event,
+  communityId,
+  host,
+}: EventCardActionsProps) {
   const [deleting, setDeleting] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
 
   const handleDelete = async () => {
-    if (!confirm(`Delete "${event.title}"? This will remove it from the resident app.`)) return;
+    if (
+      !confirm(
+        `Delete "${event.title}"? This will remove it from the resident app.`,
+      )
+    )
+      return;
     setDeleting(true);
     try {
       const result = await deleteEvent(event.id, communityId);
       if (result.error) {
-        toast.error(result.error);
+        toastEventFailure(result.error);
       } else {
         toast.success("Event deleted");
       }
     } catch (err) {
-      console.error("Failed to delete event:", err);
-      toast.error("Something went wrong. Please try again.");
+      const offline = typeof navigator !== "undefined" && !navigator.onLine;
+      console.error("[EVT-DELETE] Failed to delete event:", err);
+      toastEventFailure(
+        offline
+          ? {
+              title: "You're offline, so the event may not have been deleted.",
+              detail: "Reconnect and refresh the page to check.",
+              code: "EVT-OFFLINE",
+            }
+          : {
+              title: "The delete didn't get a reply from the server.",
+              detail:
+                "Refresh the page to check whether the event is gone before trying again.",
+              code: "EVT-DELETE",
+            },
+      );
     } finally {
       setDeleting(false);
     }
   };
 
-  const handleEdit = async (formData: FormData) => {
+  const handleEdit = async (e: React.FormEvent<HTMLFormElement>) => {
+    // Plain submit (not <form action>) so a failed save keeps the edits in the form.
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
     setEditLoading(true);
+    let imageBytes = 0;
     try {
       const startIso = localInputsToIso(
         formData.get("event_date") as string,
         formData.get("event_time_start") as string,
       );
       if (!startIso) {
-        toast.error("Please enter a valid date and start time.");
+        toastEventFailure({
+          title: "The date or start time isn't a real date.",
+          detail: "Pick the date and start time again.",
+          code: "EVT-FIELDS",
+        });
         return;
       }
       formData.set("event_date", startIso);
       formData.delete("event_time_start");
 
-      const imageError = await prepareEventImage(formData);
-      if (imageError) {
-        toast.error(imageError);
+      const imageFailure = await prepareEventImage(formData);
+      if (imageFailure) {
+        toastEventFailure(imageFailure);
         return;
       }
+      const image = formData.get("image");
+      imageBytes = image instanceof File ? image.size : 0;
 
       const result = await updateEvent(event.id, formData, communityId);
       if (result.error) {
-        toast.error(result.error);
+        toastEventFailure(result.error);
       } else {
         toast.success("Event updated");
         setEditOpen(false);
       }
     } catch (err) {
-      console.error("Failed to update event:", err);
-      toast.error("Something went wrong. Please try again.");
+      const failure = describeThrownSubmitError(err, {
+        online: typeof navigator === "undefined" ? true : navigator.onLine,
+        imageBytes,
+      });
+      console.error(`[${failure.code}] Failed to update event:`, err);
+      toastEventFailure(failure);
     } finally {
       setEditLoading(false);
     }
   };
 
   // Prefill in the PM's local time. (toISOString() would show UTC.)
-  const eventDateLocal = event.event_date ? toLocalDateInput(event.event_date) : "";
-  const eventTimeLocal = event.event_date ? toLocalTimeInput(event.event_date) : "";
+  const eventDateLocal = event.event_date
+    ? toLocalDateInput(event.event_date)
+    : "";
+  const eventTimeLocal = event.event_date
+    ? toLocalTimeInput(event.event_date)
+    : "";
 
   const inputStyle = {
     backgroundColor: "var(--nly-input-bg)",
@@ -138,9 +188,11 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
               Edit Event
             </DialogTitle>
           </DialogHeader>
-          <form action={handleEdit} className="space-y-4 mt-2">
+          <form onSubmit={handleEdit} className="space-y-4 mt-2">
             <div className="space-y-2">
-              <Label style={{ color: "var(--nly-text-secondary)" }}>Title</Label>
+              <Label style={{ color: "var(--nly-text-secondary)" }}>
+                Title
+              </Label>
               <Input
                 name="title"
                 required
@@ -150,7 +202,9 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
               />
             </div>
             <div className="space-y-2">
-              <Label style={{ color: "var(--nly-text-secondary)" }}>Description</Label>
+              <Label style={{ color: "var(--nly-text-secondary)" }}>
+                Description
+              </Label>
               <Textarea
                 name="description"
                 defaultValue={event.description ?? ""}
@@ -159,7 +213,9 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
               />
             </div>
             <div className="space-y-2">
-              <Label style={{ color: "var(--nly-text-secondary)" }}>Location</Label>
+              <Label style={{ color: "var(--nly-text-secondary)" }}>
+                Location
+              </Label>
               <Input
                 name="location"
                 defaultValue={event.location ?? ""}
@@ -171,7 +227,9 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
             <EventImageField existingUrl={event.image_url} />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-2">
-                <Label style={{ color: "var(--nly-text-secondary)" }}>Date</Label>
+                <Label style={{ color: "var(--nly-text-secondary)" }}>
+                  Date
+                </Label>
                 <Input
                   name="event_date"
                   type="date"
@@ -182,7 +240,9 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
                 />
               </div>
               <div className="space-y-2">
-                <Label style={{ color: "var(--nly-text-secondary)" }}>Start Time</Label>
+                <Label style={{ color: "var(--nly-text-secondary)" }}>
+                  Start Time
+                </Label>
                 <Input
                   name="event_time_start"
                   type="time"
@@ -195,13 +255,15 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
               <div className="space-y-2">
                 <Label style={{ color: "var(--nly-text-secondary)" }}>
                   Max Attendees{" "}
-                  <span style={{ color: "var(--nly-text-tertiary)" }}>(optional)</span>
+                  <span style={{ color: "var(--nly-text-tertiary)" }}>
+                    (optional)
+                  </span>
                 </Label>
                 <Input
                   name="max_attendees"
                   type="number"
                   min="1"
-                max="100000"
+                  max="100000"
                   step="1"
                   placeholder="No limit"
                   defaultValue={event.max_attendees ?? ""}
@@ -214,7 +276,10 @@ export function EventCardActions({ event, communityId, host }: EventCardActionsP
               type="submit"
               disabled={editLoading}
               className="w-full text-white"
-              style={{ backgroundColor: "var(--nly-brand)", color: "var(--nly-brand-text)" }}
+              style={{
+                backgroundColor: "var(--nly-brand)",
+                color: "var(--nly-brand-text)",
+              }}
             >
               {editLoading ? "Saving..." : "Save Changes"}
             </Button>

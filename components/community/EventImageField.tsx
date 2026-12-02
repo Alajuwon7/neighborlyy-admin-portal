@@ -12,30 +12,70 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // Image picker for the event create/edit forms. Renders a native file input
 // named "image" (so it rides along in the form's FormData) plus a preview and
 // remove control. On edit, pass the current image_url as existingUrl; clearing
-// it sets a hidden remove_image=true that updateEvent honors.
-export function EventImageField({ existingUrl }: { existingUrl?: string | null }) {
+// it sets a hidden remove_image=true that updateEvent honors. A restored draft
+// passes its image as initialFile; onFileChange reports picks and removals.
+export function EventImageField({
+  existingUrl,
+  initialFile,
+  onFileChange,
+}: {
+  existingUrl?: string | null;
+  initialFile?: File | null;
+  onFileChange?: (file: File | null) => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  // The restored draft image goes into the input once; after that the PM's own
+  // picks and removals win (a re-run ref callback must not put it back).
+  const attachedInitial = useRef(false);
+  const [preview, setPreview] = useState<string | null>(() =>
+    initialFile ? URL.createObjectURL(initialFile) : null,
+  );
+
+  // Put a restored draft image back into the file input so it submits with the form.
+  const attachInitialFile = (el: HTMLInputElement | null) => {
+    inputRef.current = el;
+    if (!el || !initialFile || attachedInitial.current) return;
+    attachedInitial.current = true;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(initialFile);
+      el.files = dt.files;
+    } catch {
+      // Very old browsers: the preview shows but the PM has to re-pick it.
+    }
+  };
   const [removed, setRemoved] = useState(false);
 
-  const shownUrl = preview ?? (removed ? null : existingUrl ?? null);
+  const shownUrl = preview ?? (removed ? null : (existingUrl ?? null));
 
   function handleSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-      toast.error("Image must be a JPG, PNG, or WebP file.");
+      toast.error(
+        `That's a ${file.type || "unknown"} file, which events can't use.`,
+        {
+          description:
+            "Choose a JPG, PNG or WebP image.",
+        },
+      );
       e.target.value = "";
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      toast.error("Image must be 20MB or smaller.");
+      toast.error(
+        `That image is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is 20 MB.`,
+        {
+          description: "Choose a smaller image.",
+        },
+      );
       e.target.value = "";
       return;
     }
     if (preview) URL.revokeObjectURL(preview);
     setPreview(URL.createObjectURL(file));
     setRemoved(false);
+    onFileChange?.(file);
   }
 
   function handleRemove() {
@@ -43,6 +83,7 @@ export function EventImageField({ existingUrl }: { existingUrl?: string | null }
     setPreview(null);
     if (inputRef.current) inputRef.current.value = "";
     setRemoved(true);
+    onFileChange?.(null);
   }
 
   return (
@@ -53,14 +94,18 @@ export function EventImageField({ existingUrl }: { existingUrl?: string | null }
       </Label>
 
       <input
-        ref={inputRef}
+        ref={attachInitialFile}
         type="file"
         name="image"
         accept="image/jpeg,image/png,image/webp"
         onChange={handleSelect}
         className="hidden"
       />
-      <input type="hidden" name="remove_image" value={removed ? "true" : "false"} />
+      <input
+        type="hidden"
+        name="remove_image"
+        value={removed ? "true" : "false"}
+      />
 
       {shownUrl ? (
         <div className="relative w-full">
@@ -86,7 +131,10 @@ export function EventImageField({ existingUrl }: { existingUrl?: string | null }
           type="button"
           onClick={() => inputRef.current?.click()}
           className="w-full flex items-center justify-center gap-2 h-20 rounded-xl border border-dashed text-sm transition-opacity hover:opacity-80"
-          style={{ borderColor: "var(--nly-border)", color: "var(--nly-text-tertiary)" }}
+          style={{
+            borderColor: "var(--nly-border)",
+            color: "var(--nly-text-tertiary)",
+          }}
         >
           <ImagePlus size={16} />
           Add an image

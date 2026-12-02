@@ -1,3 +1,5 @@
+import { formatBytes, type EventFailure } from "@/lib/event-errors";
+
 // Event images ride to the server inside a Server Action's FormData. That body
 // is capped by next.config's serverActions.bodySizeLimit (4mb), and Vercel caps
 // every function request at 4.5MB, so a phone photo or exported flyer
@@ -66,21 +68,39 @@ export async function shrinkEventImage(file: File): Promise<File> {
 }
 
 /**
- * Replace the form's "image" entry with a shrunk copy. Returns an error message
+ * Replace the form's "image" entry with a shrunk copy. Returns what went wrong
  * when the image still cannot fit in the request, otherwise null.
  */
-export async function prepareEventImage(formData: FormData): Promise<string | null> {
+export async function prepareEventImage(
+  formData: FormData,
+): Promise<EventFailure | null> {
   const image = formData.get("image");
   if (!(image instanceof File) || image.size === 0) return null;
 
   let prepared: File = image;
+  let unreadable = false;
   try {
     prepared = await shrinkEventImage(image);
   } catch (err) {
-    console.error("Event image resize failed; sending original:", err);
+    unreadable = true;
+    console.error(
+      "[EVT-IMAGE-READ] Event image resize failed; sending original:",
+      err,
+    );
   }
   if (prepared.size > EVENT_IMAGE_MAX_UPLOAD_BYTES) {
-    return "That image is too large to upload. Try a smaller image or a screenshot of it.";
+    return unreadable
+      ? {
+          title: `This browser couldn't open the image to shrink it, and at ${formatBytes(image.size)} it's too large to send as is.`,
+          detail:
+            "Re-save it as a JPG or PNG (or take a screenshot of it) and choose it again.",
+          code: "EVT-IMAGE-READ",
+        }
+      : {
+          title: `The image is still ${formatBytes(prepared.size)} after shrinking; the limit is ${formatBytes(EVENT_IMAGE_MAX_UPLOAD_BYTES)}.`,
+          detail: "Choose a simpler or smaller image, or a screenshot of it.",
+          code: "EVT-IMAGE-SIZE",
+        };
   }
   formData.set("image", prepared);
   return null;

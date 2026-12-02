@@ -4,13 +4,38 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseEventHost } from "@/lib/event-host";
 import { revalidatePath } from "next/cache";
+import {
+  describeSaveError,
+  describeUploadError,
+  formatBytes,
+  formatEventFailure,
+} from "@/lib/event-errors";
+
+const SESSION_EXPIRED = formatEventFailure({
+  title: "Your session has expired, so nothing was saved.",
+  detail:
+    "Sign in again in a new tab, then come back and press the button again.",
+  code: "EVT-AUTH",
+});
+const MISSING_FIELDS = formatEventFailure({
+  title: "The event needs a title and a start date.",
+  detail: "Fill them in and try again.",
+  code: "EVT-FIELDS",
+});
+const BAD_ATTENDEES = formatEventFailure({
+  title: "Max attendees must be a whole number from 1 to 100,000.",
+  detail: "Leave it empty for no limit.",
+  code: "EVT-ATTENDEES",
+});
 
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_ATTENDEES_LIMIT = 100_000;
 
 // Empty -> null (no limit); otherwise a whole number from 1 to MAX_ATTENDEES_LIMIT.
-function parseMaxAttendees(raw: FormDataEntryValue | null): number | null | "invalid" {
+function parseMaxAttendees(
+  raw: FormDataEntryValue | null,
+): number | null | "invalid" {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return null;
   if (!/^\d+$/.test(value)) return "invalid";
@@ -34,10 +59,22 @@ async function uploadEventImage(
   userId: string,
 ): Promise<{ url: string } | { error: string }> {
   if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-    return { error: "Image must be a JPG, PNG, or WebP file." };
+    return {
+      error: formatEventFailure({
+        title: `The image is a ${file.type || "unknown"} file, which events can't use.`,
+        detail: "Choose a JPG, PNG or WebP image.",
+        code: "EVT-IMAGE-TYPE",
+      }),
+    };
   }
   if (file.size > MAX_IMAGE_BYTES) {
-    return { error: "Image must be 5MB or smaller." };
+    return {
+      error: formatEventFailure({
+        title: `The image is ${formatBytes(file.size)}; the limit is ${formatBytes(MAX_IMAGE_BYTES)}.`,
+        detail: "Choose a smaller image.",
+        code: "EVT-IMAGE-SIZE",
+      }),
+    };
   }
   const ext = EXT_BY_TYPE[file.type];
   const path = `${userId}/${crypto.randomUUID()}.${ext}`;
@@ -46,31 +83,36 @@ async function uploadEventImage(
     .from("events")
     .upload(path, file, { contentType: file.type, upsert: false });
   if (error) {
-    console.error("Event image upload failed:", error);
-    return { error: "We couldn't upload that image. Please try again." };
+    const failure = describeUploadError(error);
+    console.error(`[${failure.code}] Event image upload failed:`, error);
+    return { error: formatEventFailure(failure) };
   }
   const { data } = admin.storage.from("events").getPublicUrl(path);
   return { url: data.publicUrl };
 }
 
-export async function createEvent(formData: FormData, communityCode: string, communityId: string) {
+export async function createEvent(
+  formData: FormData,
+  communityCode: string,
+  communityId: string,
+) {
   const supabase = await createClient();
 
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
+  if (!user) return { error: SESSION_EXPIRED };
 
   const title = formData.get("title") as string;
   const description = formData.get("description") as string;
   const location = formData.get("location") as string;
   const eventDate = formData.get("event_date") as string;
 
-  if (!title || !eventDate) return { error: "Title and date are required" };
+  if (!title || !eventDate) return { error: MISSING_FIELDS };
 
   const maxAttendees = parseMaxAttendees(formData.get("max_attendees"));
   if (maxAttendees === "invalid") {
-    return { error: "Max attendees must be a whole number from 1 to 100,000." };
+    return { error: BAD_ATTENDEES };
   }
 
   let imageUrl: string | null = null;
@@ -94,8 +136,9 @@ export async function createEvent(formData: FormData, communityCode: string, com
   });
 
   if (error) {
-    console.error("Failed to create event:", error);
-    return { error: "We couldn't create this event. Please try again." };
+    const failure = describeSaveError(error, "create");
+    console.error(`[${failure.code}] Failed to create event:`, error);
+    return { error: formatEventFailure(failure) };
   }
 
   revalidatePath(`/dashboard/communities/${communityId}/events`);
@@ -112,7 +155,7 @@ export async function updateEvent(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
+  if (!user) return { error: SESSION_EXPIRED };
 
   const title = formData.get("title") as string;
   const description = formData.get("description") as string;
@@ -120,9 +163,9 @@ export async function updateEvent(
   const eventDate = formData.get("event_date") as string;
   const maxAttendees = parseMaxAttendees(formData.get("max_attendees"));
 
-  if (!title || !eventDate) return { error: "Title and date are required" };
+  if (!title || !eventDate) return { error: MISSING_FIELDS };
   if (maxAttendees === "invalid") {
-    return { error: "Max attendees must be a whole number from 1 to 100,000." };
+    return { error: BAD_ATTENDEES };
   }
 
   const updates: Record<string, unknown> = {
@@ -146,11 +189,15 @@ export async function updateEvent(
     updates.image_url = null;
   }
 
-  const { error } = await supabase.from("events").update(updates).eq("id", eventId);
+  const { error } = await supabase
+    .from("events")
+    .update(updates)
+    .eq("id", eventId);
 
   if (error) {
-    console.error("Failed to update event:", error);
-    return { error: "We couldn't save your changes. Please try again." };
+    const failure = describeSaveError(error, "update");
+    console.error(`[${failure.code}] Failed to update event:`, error);
+    return { error: formatEventFailure(failure) };
   }
 
   revalidatePath(`/dashboard/communities/${communityId}/events`);
@@ -163,13 +210,40 @@ export async function deleteEvent(eventId: string, communityId: string) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
+  if (!user) {
+    return {
+      error: formatEventFailure({
+        title: "Your session has expired, so the event wasn't deleted.",
+        detail: "Sign in again in a new tab, then try again.",
+        code: "EVT-AUTH",
+      }),
+    };
+  }
 
   const { error } = await supabase.from("events").delete().eq("id", eventId);
 
   if (error) {
-    console.error("Failed to delete event:", error);
-    return { error: "We couldn't delete this event. Please try again." };
+    const permission = error.code === "42501";
+    const code = permission ? "EVT-DELETE-PERMISSION" : "EVT-DELETE";
+    console.error(`[${code}] Failed to delete event:`, error);
+    return {
+      error: formatEventFailure(
+        permission
+          ? {
+              title:
+                "The event wasn't deleted: your account isn't allowed to remove events here.",
+              detail: "Check that you manage this community.",
+              code,
+            }
+          : {
+              title:
+                "The event wasn't deleted because the database rejected it.",
+              detail:
+                "Refresh the page and try again. If it keeps failing, contact Miyora support.",
+              code,
+            },
+      ),
+    };
   }
 
   revalidatePath(`/dashboard/communities/${communityId}/events`);
